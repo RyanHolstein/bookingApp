@@ -1,0 +1,289 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = "file:./dev.db"
+}
+
+// User authentication and roles
+model User {
+  id        String   @id @default(cuid())
+  email     String   @unique
+  name      String?
+  phone     String?
+  role      UserRole @default(CLIENT)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relations
+  accounts Account[]
+  sessions Session[]
+  client   Client?
+
+  @@map("users")
+}
+
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String?
+  access_token      String?
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String?
+  session_state     String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+  @@map("accounts")
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("sessions")
+}
+
+// Client information (can be linked to User or standalone)
+model Client {
+  id               String  @id @default(cuid())
+  userId           String? @unique
+  name             String
+  email            String  @unique
+  phone            String?
+  timezone         String  @default("UTC")
+  stripeCustomerId String? @unique
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relations
+  user         User?         @relation(fields: [userId], references: [id])
+  appointments Appointment[]
+
+  @@map("clients")
+}
+
+// Services offered
+model Service {
+  id            String  @id @default(cuid())
+  name          String
+  description   String?
+  durationMins  Int
+  basePrice     Float
+  currency      String  @default("USD")
+  requiresPrepay Boolean @default(true)
+  isActive      Boolean @default(true)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relations
+  appointments Appointment[]
+
+  @@map("services")
+}
+
+// Core appointment model
+model Appointment {
+  id                      String            @id @default(cuid())
+  clientId                String
+  serviceId               String
+  startAt                 DateTime
+  endAt                   DateTime
+  location                String?
+  meetingLink             String?
+  notes                   String?
+  status                  AppointmentStatus @default(SCHEDULED)
+  externalCalendarEventId String?
+  requiresPrepay          Boolean           @default(true)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relations
+  client    Client     @relation(fields: [clientId], references: [id])
+  service   Service    @relation(fields: [serviceId], references: [id])
+  invoices  Invoice[]
+  reminders Reminder[]
+  payments  Payment[]
+  auditLogs AuditLog[]
+
+  @@map("appointments")
+}
+
+// Stripe invoices
+model Invoice {
+  id              String        @id @default(cuid())
+  appointmentId   String
+  stripeInvoiceId String        @unique
+  amount          Float
+  currency        String        @default("USD")
+  status          InvoiceStatus @default(DRAFT)
+  dueAt           DateTime
+  paidAt          DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relations
+  appointment Appointment @relation(fields: [appointmentId], references: [id])
+  payments    Payment[]
+
+  @@map("invoices")
+}
+
+// Payment tracking
+model Payment {
+  id                    String        @id @default(cuid())
+  appointmentId         String
+  invoiceId             String?
+  stripePaymentIntentId String        @unique
+  amount                Float
+  currency              String        @default("USD")
+  status                PaymentStatus @default(PENDING)
+  receivedAt            DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relations
+  appointment Appointment @relation(fields: [appointmentId], references: [id])
+  invoice     Invoice?    @relation(fields: [invoiceId], references: [id])
+
+  @@map("payments")
+}
+
+// Reminder system
+model Reminder {
+  id           String        @id @default(cuid())
+  appointmentId String
+  type         ReminderType
+  templateKey  String
+  scheduledFor DateTime
+  sentAt       DateTime?
+  status       ReminderStatus @default(PENDING)
+  errorMessage String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relations
+  appointment Appointment @relation(fields: [appointmentId], references: [id])
+
+  @@map("reminders")
+}
+
+// Audit logging
+model AuditLog {
+  id           String    @id @default(cuid())
+  actor        String // User ID or system
+  action       String
+  entity       String
+  entityId     String
+  data         Json?
+  ipAddress    String?
+  userAgent    String?
+  appointmentId String?
+
+  createdAt DateTime @default(now())
+
+  // Relations
+  appointment Appointment? @relation(fields: [appointmentId], references: [id])
+
+  @@map("audit_logs")
+}
+
+// Configuration management
+model Config {
+  id    String @id @default(cuid())
+  key   String @unique
+  value Json
+  description String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("config")
+}
+
+// Job queue tracking (for BullMQ jobs)
+model JobQueue {
+  id          String    @id @default(cuid())
+  jobId       String    @unique
+  jobType     String
+  entityType  String?
+  entityId    String?
+  scheduledAt DateTime
+  processedAt DateTime?
+  completedAt DateTime?
+  failedAt    DateTime?
+  attempts    Int       @default(0)
+  maxAttempts Int       @default(3)
+  error       String?
+  data        Json?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("job_queue")
+}
+
+// Enums
+enum UserRole {
+  ADMIN
+  STAFF
+  CLIENT
+}
+
+enum AppointmentStatus {
+  SCHEDULED
+  PENDING_PAYMENT
+  CONFIRMED
+  CANCELLED
+  NO_SHOW
+}
+
+enum InvoiceStatus {
+  DRAFT
+  OPEN
+  PAID
+  VOID
+  UNCOLLECTIBLE
+}
+
+enum PaymentStatus {
+  PENDING
+  PROCESSING
+  SUCCEEDED
+  FAILED
+  CANCELLED
+  REFUNDED
+}
+
+enum ReminderType {
+  EMAIL
+  SMS
+  BOTH
+}
+
+enum ReminderStatus {
+  PENDING
+  SENT
+  FAILED
+  CANCELLED
+}
